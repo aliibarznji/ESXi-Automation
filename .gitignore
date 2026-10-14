@@ -1,0 +1,9 @@
+*.log
+*.key
+*.pem
+*.tfstate
+*.tfstate.*
+*.tfvars
+.env
+secrets/
+reports/
