@@ -7,3 +7,6 @@
 .env
 secrets/
 reports/
+
+*.backup.ps1
+*.working.ps1
