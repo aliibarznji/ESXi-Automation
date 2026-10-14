@@ -4,7 +4,16 @@ $ErrorActionPreference = "Stop"
 $ESXiIP = "192.168.50.105"
 $Disk = "mpx.vmhba0:C0:T1:L0"
 $Datastore = "IaC-Datastore"
+$Existing = ssh "root@$ESXiIP" "esxcli storage filesystem list"
 
+if ($LASTEXITCODE -ne 0) {
+    throw "Cannot check existing datastores."
+}
+
+if ($Existing -match "IaC-Datastore") {
+    Write-Host "IaC-Datastore already exists. Skipping creation." -ForegroundColor Green
+    exit 0
+}
 Write-Host "=== ESXi Storage Automation ===" -ForegroundColor Cyan
 
 # Check target disk information
@@ -55,4 +64,10 @@ if (($Extents -join "`n").Contains($Disk)) {
 Write-Host "`nSafety checks passed." -ForegroundColor Green
 Write-Host "Target disk: $Disk"
 Write-Host "Planned datastore: $Datastore"
-Write-Host "No changes were made."
+$Confirmation = Read-Host "Type CREATE to prepare datastore creation"
+
+if ($Confirmation -cne "CREATE") {
+    throw "Operation cancelled."
+}
+
+Write-Host "Confirmation received. Disk is ready for provisioning." -ForegroundColor Green
