@@ -40,6 +40,12 @@ try {
     if ($Deploy) {
         Write-Host "[3/3] Deploying missing VMs..."
 
+        Write-Host "[PREPARE] Checking Ubuntu installation media..."
+        & "$PSScriptRoot\Prepare-UbuntuISOs.ps1"
+        if (-not $?) {
+            throw "ISO preparation failed."
+        }
+
         & "$PSScriptRoot\Deploy-AllVMs.ps1" -Deploy
 
         if ($LASTEXITCODE -ne 0) {
@@ -64,4 +70,5 @@ catch {
     Write-Host "[ERROR] $($_.Exception.Message)" -ForegroundColor Red
     exit 1
 }
+
 
