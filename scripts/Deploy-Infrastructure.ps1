@@ -41,12 +41,12 @@ try {
         Write-Host "[3/3] Deploying missing VMs..."
 
         Write-Host "[PREPARE] Checking Ubuntu installation media..."
-        & "$PSScriptRoot\Prepare-UbuntuISOs.ps1"
-        if (-not $?) {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\Prepare-UbuntuISOs.ps1"
+        if ($LASTEXITCODE -ne 0) {
             throw "ISO preparation failed."
         }
 
-        & "$PSScriptRoot\Deploy-AllVMs.ps1" -Deploy
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\Deploy-AllVMs.ps1" -Deploy
 
         if ($LASTEXITCODE -ne 0) {
             throw "VM deployment failed."
@@ -58,8 +58,8 @@ try {
 
     if ($Verify) {
         Write-Host "[VERIFY] Checking Ubuntu SSH connectivity..."
-        & "$PSScriptRoot\Test-UbuntuVMs.ps1"
-        if (-not $?) {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\Test-UbuntuVMs.ps1"
+        if ($LASTEXITCODE -ne 0) {
             throw "Ubuntu verification failed."
         }
     }
@@ -70,5 +70,6 @@ catch {
     Write-Host "[ERROR] $($_.Exception.Message)" -ForegroundColor Red
     exit 1
 }
+
 
 
