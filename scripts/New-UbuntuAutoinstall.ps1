@@ -49,6 +49,18 @@ foreach ($vm in $vms) {
     if (-not (Test-Path -LiteralPath $folder)) { New-Item -ItemType Directory -Path $folder -Force | Out-Null }
     $userDataPath = Join-Path $folder 'user-data'
     $metaDataPath = Join-Path $folder 'meta-data'
+    $HasUserData = Test-Path -LiteralPath $userDataPath -PathType Leaf
+$HasMetaData = Test-Path -LiteralPath $metaDataPath -PathType Leaf
+
+if ($HasUserData -and $HasMetaData) {
+    Write-Host "[SKIP] $($vm.name): configuration already exists" -ForegroundColor Green
+    continue
+}
+
+if ($HasUserData -or $HasMetaData) {
+    throw "Incomplete configuration for $($vm.name). Manual review required."
+}
+
     foreach ($path in @($userDataPath, $metaDataPath)) {
         if (Test-Path -LiteralPath $path) {
             Copy-Item -LiteralPath $path -Destination ($path + '.backup-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) -ErrorAction Stop

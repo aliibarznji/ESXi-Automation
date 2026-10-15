@@ -43,7 +43,11 @@ if (-not (Test-RemoteFile $RemoteInstaller)) {
         & "$PSScriptRoot\Build-UbuntuInstaller.ps1"
         if (-not $?) { throw "Installer build failed." }
     }
+& ssh.exe -o BatchMode=yes $HostAlias "mkdir -p '$RemoteRoot/ISO'"
 
+if ($LASTEXITCODE -ne 0) {
+    throw "Cannot create remote ISO directory."
+}
     Upload-IfMissing $Installer $RemoteInstaller
 }
 else {
@@ -57,13 +61,21 @@ $MissingSeeds = @(
 )
 
 if ($MissingSeeds.Count -gt 0) {
-    & "$PSScriptRoot\New-UbuntuAutoinstall.ps1"
-    if (-not $?) { throw "Autoinstall generation failed." }
+    Write-Host "[PREPARE] Generating missing seed ISOs..."
+
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File `
+        "$PSScriptRoot\New-UbuntuAutoinstall.ps1"
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "Autoinstall configuration generation failed."
+    }
 
     & python.exe "$Root\autoinstall\create_seed.py"
-    if ($LASTEXITCODE -ne 0) { throw "Seed ISO creation failed." }
-}
 
+    if ($LASTEXITCODE -ne 0) {
+        throw "Seed ISO creation failed."
+    }
+}
 foreach ($VM in $Config.virtualMachines) {
     $Name = [string]$VM.name
     $Local = "$Root\autoinstall\$Name\seed.iso"
