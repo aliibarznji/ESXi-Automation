@@ -1,42 +1,81 @@
 ﻿#Requires -Version 5.1
 $ErrorActionPreference = "Stop"
 
-$Key = "C:\ESXi-Automation\secrets\ubuntu_admin_ed25519"
-$User = "ubuntuadmin"
+$ConfigPath = Join-Path $PSScriptRoot "..\config\vm-definitions.json"
+$KeyPath = Join-Path $PSScriptRoot "..\secrets\ubuntu_admin_ed25519"
+$Config = Get-Content $ConfigPath -Raw | ConvertFrom-Json
 
-$VMs = @(
-    @{ Name = "ubuntu-01"; IP = "192.168.50.113" }
-    @{ Name = "ubuntu-02"; IP = "192.168.50.111" }
-    @{ Name = "ubuntu-03"; IP = "192.168.50.112" }
-)
-
-if (-not (Test-Path $Key)) {
-    throw "Ubuntu SSH private key not found."
-}
-
+$HostAlias = [string]$Config.esxiHost
+$Username = "ubuntuadmin"
 $Failures = 0
 
-foreach ($VM in $VMs) {
-    Write-Host "Checking $($VM.Name)..." -ForegroundColor Cyan
+if (-not (Test-Path $KeyPath)) {
+    throw "Ubuntu SSH key not found: $KeyPath"
+}
 
-    $Result = & ssh.exe -i $Key `
+Write-Host "`n=== AUTOMATIC UBUNTU VM VERIFICATION ===" -ForegroundColor Cyan
+
+$Registered = & ssh.exe -o BatchMode=yes $HostAlias "vim-cmd vmsvc/getallvms"
+
+if ($LASTEXITCODE -ne 0) {
+    throw "Cannot retrieve registered VMs from ESXi."
+}
+
+foreach ($VM in $Config.virtualMachines) {
+    $Name = [string]$VM.name
+    Write-Host "`nChecking $Name..." -ForegroundColor Cyan
+
+    $Pattern = '(?m)^\s*(\d+)\s+' + [regex]::Escape($Name) + '\s+'
+    $MatchesFound = [regex]::Matches(($Registered -join "`n"), $Pattern)
+
+    if ($MatchesFound.Count -ne 1) {
+        Write-Host "[FAIL] VM missing or duplicate" -ForegroundColor Red
+        $Failures++
+        continue
+    }
+
+    $VMId = $MatchesFound[0].Groups[1].Value
+
+    $GuestInfo = & ssh.exe -o BatchMode=yes $HostAlias "vim-cmd vmsvc/get.guest $VMId"
+
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "[FAIL] Cannot retrieve guest information" -ForegroundColor Red
+        $Failures++
+        continue
+    }
+
+    $IPMatch = [regex]::Match(
+        ($GuestInfo -join "`n"),
+        '(?m)^   ipAddress = "(\d{1,3}(?:\.\d{1,3}){3})"'
+    )
+
+    if (-not $IPMatch.Success) {
+        Write-Host "[FAIL] Guest IP unavailable" -ForegroundColor Red
+        $Failures++
+        continue
+    }
+
+    $IP = $IPMatch.Groups[1].Value
+
+    Write-Host "[FOUND] VM ID: $VMId | IP: $IP"
+
+    $Result = & ssh.exe -i $KeyPath `
         -o BatchMode=yes `
-        -o ConnectTimeout=5 `
+        -o ConnectTimeout=10 `
         -o StrictHostKeyChecking=accept-new `
-        "$User@$($VM.IP)" "hostname" 2>&1
+        "$Username@$IP" "hostname" 2>&1
 
-    if ($LASTEXITCODE -eq 0 -and
-        ($Result -join "`n").Trim() -eq $VM.Name) {
-        Write-Host "[PASS] $($VM.Name) SSH verified" -ForegroundColor Green
+    if ($LASTEXITCODE -eq 0 -and ($Result -join "`n").Trim() -eq $Name) {
+        Write-Host "[PASS] $Name SSH verified" -ForegroundColor Green
     }
     else {
-        Write-Host "[FAIL] $($VM.Name) SSH verification failed" -ForegroundColor Red
+        Write-Host "[FAIL] $Name SSH verification failed" -ForegroundColor Red
         $Failures++
     }
 }
 
 if ($Failures -gt 0) {
-    throw "$Failures VM health checks failed."
+    throw "$Failures VM verification checks failed."
 }
 
-Write-Host "All Ubuntu VMs verified!" -ForegroundColor Green
+Write-Host "`nAll Ubuntu VMs verified successfully!" -ForegroundColor Green
