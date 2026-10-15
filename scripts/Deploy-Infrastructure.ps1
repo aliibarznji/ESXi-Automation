@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 [CmdletBinding()]
 param(
-    [switch]$Deploy
+    [switch]$Deploy, [switch]$Verify
 )
 
 $ErrorActionPreference = "Stop"
@@ -50,9 +50,18 @@ try {
         Write-Host "[3/3] Validation completed. No changes made."
     }
 
+    if ($Verify) {
+        Write-Host "[VERIFY] Checking Ubuntu SSH connectivity..."
+        & "$PSScriptRoot\Test-UbuntuVMs.ps1"
+        if (-not $?) {
+            throw "Ubuntu verification failed."
+        }
+    }
+
     Write-Host "`nWorkflow completed." -ForegroundColor Green
 }
 catch {
     Write-Host "[ERROR] $($_.Exception.Message)" -ForegroundColor Red
     exit 1
 }
+
