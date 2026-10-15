@@ -1,94 +1,203 @@
-﻿#Requires -Version 5.1
+﻿
+#Requires -Version 5.1
 $ErrorActionPreference = "Stop"
 
 $Root = Split-Path $PSScriptRoot -Parent
-$Config = Get-Content "$Root\config\vm-definitions.json" -Raw |
-    ConvertFrom-Json
+$ConfigPath = Join-Path $Root "config\vm-definitions.json"
 
-$HostAlias = [string]$Config.esxiHost
-$Datastore = [string]$Config.datastore
-$RemoteRoot = "/vmfs/volumes/$Datastore"
+try {
+    $Config = Get-Content -LiteralPath $ConfigPath -Raw |
+        ConvertFrom-Json
 
-function Test-RemoteFile([string]$Path) {
-    & ssh.exe -o BatchMode=yes $HostAlias "test -f '$Path'"
-    return ($LASTEXITCODE -eq 0)
-}
+    $HostAlias = [string]$Config.esxiHost
+    $Datastore = [string]$Config.datastore
+    $RemoteRoot = "/vmfs/volumes/$Datastore"
 
-function Upload-IfMissing([string]$Local, [string]$Remote) {
-    if (Test-RemoteFile $Remote) {
-        Write-Host "[SKIP] Already on ESXi: $Remote" -ForegroundColor Green
-        return
+    if ($HostAlias -notmatch '^[a-zA-Z0-9_.-]+$') {
+        throw "Invalid ESXi host alias."
     }
 
-    if (-not (Test-Path -LiteralPath $Local -PathType Leaf)) {
-        throw "Local file missing: $Local"
+    if ($Datastore -notmatch '^[a-zA-Z0-9_.-]+$') {
+        throw "Invalid datastore name."
     }
 
-    Write-Host "[UPLOAD] $Remote" -ForegroundColor Yellow
+    function Test-RemoteFile([string]$Path) {
+        & ssh.exe -o BatchMode=yes $HostAlias "test -f '$Path'"
+        $Code = $LASTEXITCODE
 
-    & scp.exe -o BatchMode=yes $Local "${HostAlias}:$Remote"
+        if ($Code -eq 0) {
+            return $true
+        }
 
-    if ($LASTEXITCODE -ne 0) {
-        throw "Upload failed: $Remote"
-    }
-}
+        if ($Code -eq 1) {
+            return $false
+        }
 
-Write-Host "`n=== UBUNTU ISO PREPARATION ===" -ForegroundColor Cyan
-
-$Installer = "$Root\build\installer\ubuntu-autoinstall-amd64.iso"
-$RemoteInstaller = "$RemoteRoot/ISO/ubuntu-autoinstall-amd64.iso"
-
-if (-not (Test-RemoteFile $RemoteInstaller)) {
-    if (-not (Test-Path $Installer)) {
-        & "$PSScriptRoot\Build-UbuntuInstaller.ps1"
-        if (-not $?) { throw "Installer build failed." }
-    }
-& ssh.exe -o BatchMode=yes $HostAlias "mkdir -p '$RemoteRoot/ISO'"
-
-if ($LASTEXITCODE -ne 0) {
-    throw "Cannot create remote ISO directory."
-}
-    Upload-IfMissing $Installer $RemoteInstaller
-}
-else {
-    Write-Host "[SKIP] Installer already on ESXi"
-}
-
-$MissingSeeds = @(
-    $Config.virtualMachines | Where-Object {
-        -not (Test-Path "$Root\autoinstall\$($_.name)\seed.iso")
-    }
-)
-
-if ($MissingSeeds.Count -gt 0) {
-    Write-Host "[PREPARE] Generating missing seed ISOs..."
-
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File `
-        "$PSScriptRoot\New-UbuntuAutoinstall.ps1"
-
-    if ($LASTEXITCODE -ne 0) {
-        throw "Autoinstall configuration generation failed."
+        throw "Cannot check remote file: $Path (exit $Code)"
     }
 
-    & python.exe "$Root\autoinstall\create_seed.py"
+    function Ensure-RemoteDirectory([string]$Path) {
+        & ssh.exe -o BatchMode=yes $HostAlias "mkdir -p '$Path'"
 
-    if ($LASTEXITCODE -ne 0) {
-        throw "Seed ISO creation failed."
-    }
-}
-foreach ($VM in $Config.virtualMachines) {
-    $Name = [string]$VM.name
-    $Local = "$Root\autoinstall\$Name\seed.iso"
-    $Remote = "$RemoteRoot/$Name/seed.iso"
-
-    if (-not (Test-RemoteFile $Remote)) {
-        & ssh.exe -o BatchMode=yes $HostAlias "mkdir -p '$RemoteRoot/$Name'"
         if ($LASTEXITCODE -ne 0) {
-            throw "Cannot create remote directory for $Name"
+            throw "Cannot create remote directory: $Path"
         }
     }
 
-    Upload-IfMissing $Local $Remote
-}
+    function Upload-IfMissing(
+        [string]$Local,
+        [string]$Remote
+    ) {
+        if (Test-RemoteFile $Remote) {
+            Write-Host "[SKIP] Already on ESXi: $Remote" -ForegroundColor Green
+            return
+        }
 
-Write-Host "`nISO preparation completed!" -ForegroundColor Green
+        if (-not (Test-Path -LiteralPath $Local -PathType Leaf)) {
+            throw "Local file missing: $Local"
+        }
+
+        $Temp = "$Remote.uploading"
+
+        # Refuse to overwrite an existing temporary upload.
+        & ssh.exe -o BatchMode=yes $HostAlias "test ! -e '$Temp'"
+
+        if ($LASTEXITCODE -ne 0) {
+            throw "Temporary upload exists or cannot be checked: $Temp"
+        }
+
+        Write-Host "[UPLOAD] $Remote" -ForegroundColor Yellow
+
+        # Upload to a temporary filename.
+        & scp.exe -o BatchMode=yes $Local "${HostAlias}:$Temp"
+
+        if ($LASTEXITCODE -ne 0) {
+            throw "Upload failed. Inspect temporary file: $Temp"
+        }
+
+        # Verify uploaded file size.
+        $LocalSize = (Get-Item -LiteralPath $Local).Length
+
+        $RemoteSize = & ssh.exe -o BatchMode=yes $HostAlias `
+            "stat -c %s '$Temp'"
+
+        if ($LASTEXITCODE -ne 0) {
+            throw "Cannot read uploaded file size: $Temp"
+        }
+
+        $RemoteSizeText = ([string]($RemoteSize | Select-Object -First 1)).Trim()
+
+        if ($RemoteSizeText -notmatch '^\d+$') {
+            throw "Invalid uploaded file size: $RemoteSizeText"
+        }
+
+        if ([long]$RemoteSizeText -ne $LocalSize) {
+            throw "Uploaded file size mismatch: $Temp"
+        }
+
+        # Publish the completed file without replacing an existing one.
+        & ssh.exe -o BatchMode=yes $HostAlias `
+            "test ! -e '$Remote' && mv '$Temp' '$Remote'"
+
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not publish uploaded file: $Remote"
+        }
+
+        Write-Host "[PASS] Uploaded: $Remote" -ForegroundColor Green
+    }
+
+    Write-Host "`n=== UBUNTU ISO PREPARATION ===" -ForegroundColor Cyan
+
+    # --------------------------------------------------
+    # STEP 1: Prepare Ubuntu installer ISO
+    # --------------------------------------------------
+
+    $Installer = Join-Path $Root `
+        "build\installer\ubuntu-autoinstall-amd64.iso"
+
+    $RemoteInstaller = "$RemoteRoot/ISO/ubuntu-autoinstall-amd64.iso"
+
+    if (Test-RemoteFile $RemoteInstaller) {
+        Write-Host "[SKIP] Installer already on ESXi" -ForegroundColor Green
+    }
+    else {
+        if (-not (Test-Path -LiteralPath $Installer -PathType Leaf)) {
+            Write-Host "[BUILD] Creating Ubuntu installer ISO..."
+
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass `
+                -File "$PSScriptRoot\Build-UbuntuInstaller.ps1"
+
+            if ($LASTEXITCODE -ne 0) {
+                throw "Ubuntu installer build failed."
+            }
+        }
+
+        Ensure-RemoteDirectory "$RemoteRoot/ISO"
+
+        Upload-IfMissing $Installer $RemoteInstaller
+    }
+
+    # --------------------------------------------------
+    # STEP 2: Check local seed ISOs
+    # --------------------------------------------------
+
+    $MissingSeeds = @(
+        $Config.virtualMachines | Where-Object {
+            $SeedPath = Join-Path $Root `
+                "autoinstall\$($_.name)\seed.iso"
+
+            -not (Test-Path -LiteralPath $SeedPath -PathType Leaf)
+        }
+    )
+
+    if ($MissingSeeds.Count -gt 0) {
+        Write-Host "[PREPARE] Generating missing seed ISOs..."
+
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass `
+            -File "$PSScriptRoot\New-UbuntuAutoinstall.ps1" `
+            -Root $Root
+
+        if ($LASTEXITCODE -ne 0) {
+            throw "Autoinstall configuration generation failed."
+        }
+
+        & python.exe "$Root\autoinstall\create_seed.py"
+
+        if ($LASTEXITCODE -ne 0) {
+            throw "Seed ISO creation failed."
+        }
+    }
+    else {
+        Write-Host "[SKIP] All local seed ISOs exist" -ForegroundColor Green
+    }
+
+    # --------------------------------------------------
+    # STEP 3: Upload missing seed ISOs
+    # --------------------------------------------------
+
+    foreach ($VM in $Config.virtualMachines) {
+        $Name = [string]$VM.name
+
+        if ($Name -notmatch '^[a-z][a-z0-9-]{0,62}$') {
+            throw "Invalid VM name: $Name"
+        }
+
+        $Local = Join-Path $Root "autoinstall\$Name\seed.iso"
+        $Remote = "$RemoteRoot/$Name/seed.iso"
+
+        if (Test-RemoteFile $Remote) {
+            Write-Host "[SKIP] Already on ESXi: $Remote" -ForegroundColor Green
+            continue
+        }
+
+        Ensure-RemoteDirectory "$RemoteRoot/$Name"
+
+        Upload-IfMissing $Local $Remote
+    }
+
+    Write-Host "`nISO preparation completed!" -ForegroundColor Green
+}
+catch {
+    Write-Host "[ERROR] $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
