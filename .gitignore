@@ -31,3 +31,5 @@ ubuntu-*.vmx
 scripts/*.backup.ps1
 scripts/*.working.ps1
 modules/*.backup.psm1
+
+/scripts/Deploy-AllVMs.ps1.backup
