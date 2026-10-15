@@ -1,12 +1,33 @@
-*.log
-*.key
-*.pem
-*.tfstate
-*.tfstate.*
-*.tfvars
-.env
+# Secrets
 secrets/
-reports/
+.env
+*.pem
+*.key
+id_rsa
+id_ed25519
 
-*.backup.ps1
-*.working.ps1
+# Large installation files
+*.iso
+*.vmdk
+*.vmdk.lck
+
+# Generated files
+build/
+*.bak
+*.pci-backup
+*.log
+*.vswp
+
+# Generated cloud-init data (may contain credentials)
+autoinstall/ubuntu-*/
+
+# Local tooling
+.venv/
+__pycache__/
+
+# Temporary configuration and backups
+pcie.txt
+ubuntu-*.vmx
+scripts/*.backup.ps1
+scripts/*.working.ps1
+modules/*.backup.psm1

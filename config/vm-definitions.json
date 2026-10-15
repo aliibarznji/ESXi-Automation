@@ -1,0 +1,27 @@
+﻿{
+  "environment": "lab",
+  "esxiHost": "esxi",
+  "datastore": "IaC-Datastore",
+  "network": "VM Network",
+  "iso": "ISO/ubuntu-26.04.1-live-server-amd64.iso",
+  "virtualMachines": [
+    {
+      "name": "ubuntu-01",
+      "cpu": 1,
+      "memoryMB": 1536,
+      "diskGB": 8
+    },
+    {
+      "name": "ubuntu-02",
+      "cpu": 1,
+      "memoryMB": 1536,
+      "diskGB": 8
+    },
+    {
+      "name": "ubuntu-03",
+      "cpu": 1,
+      "memoryMB": 1536,
+      "diskGB": 8
+    }
+  ]
+}
